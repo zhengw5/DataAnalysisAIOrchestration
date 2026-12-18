@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "daio"
+version = "0.1.0"
+description = "Multi-agent system that turns plain-language business questions into checked data analyses."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "google-genai",
+    "duckdb",
+    "sqlglot",
+    "langgraph",
+    "kagglehub",
+    "pandas",
+    "pydantic",
+    "python-dotenv",
+]
+
+[tool.setuptools]
+packages = ["daio"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "live: calls the real Gemini API (skipped when no GEMINI_API_KEY is set)",
+]

@@ -1,0 +1,8 @@
+.venv/
+.env
+__pycache__/
+.ipynb_checkpoints/
+*.duckdb
+.github/
+*.egg-info/
+.pytest_cache/
