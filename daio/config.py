@@ -61,3 +61,9 @@ def get_api_key() -> str:
 
 
 MODEL = os.getenv("GEMINI_MODEL") or DEFAULT_MODEL
+
+# Where the Olist DuckDB file lives. Override with OLIST_DB_PATH.
+DEFAULT_DB_PATH = (
+    Path("/content/olist.duckdb") if in_colab() else REPO_ROOT / "data" / "olist.duckdb"
+)
+DB_PATH = Path(os.getenv("OLIST_DB_PATH") or DEFAULT_DB_PATH)

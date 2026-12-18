@@ -4,7 +4,7 @@ A multi-agent system that turns a plain-language business question into a checke
 
 Built on the [Olist Brazilian e-commerce dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce), with Google Gemini, DuckDB and LangGraph.
 
-> **Status:** work in progress. Step 1 (setup and LLM wrapper) is built; see [Roadmap](#roadmap).
+> **Status:** work in progress. Steps 1–2 (LLM wrapper, data layer) are built; see [Roadmap](#roadmap).
 
 ## How it works
 
@@ -19,14 +19,20 @@ Agents hand each other typed Pydantic objects, not free text. All LLM calls go t
 
 ### Safety
 
-The database is opened read-only with external file access disabled and the configuration locked, and every query passes through a SQL guard that allows only single `SELECT` statements.
+Two independent layers keep agent-written SQL from doing harm:
+
+1. **`safe_query`** parses each query with sqlglot and accepts only a single `SELECT`/`UNION`/`WITH` statement. It rejects write and admin commands anywhere in the query (including inside CTEs), file-reading functions such as `read_csv`, and `query()`, which would run SQL from a string. Results are capped at 5,000 rows and long queries are interrupted.
+2. **The database connection** is read-only, has external file access disabled, and has its configuration locked, so even SQL that slipped past the guard couldn't write, read files, or re-enable access.
 
 ## Project layout
 
 ```
 daio/          Python package (imported by the notebook)
-  config.py    API key and model settings (Colab Secrets or .env)
+  config.py    API key, model and database path (Colab Secrets or .env)
   llm.py       ask_llm: the single LLM wrapper
+  data.py      Builds the Olist DuckDB file; opens it read-only and locked down
+  sql_guard.py safe_query: the only way SQL reaches the database
+  schema.py    Schema catalog (columns, grain, values) and known data traps
 tests/         pytest suite
 analysis.ipynb Main notebook; runs locally or on Colab
 ```
@@ -55,19 +61,20 @@ GEMINI_API_KEY=your-key-here
 # Optional: GEMINI_MODEL=gemini-3.8-flash   (default: gemini-3.5-flash-lite)
 ```
 
-Then open `analysis.ipynb` with the `.venv` kernel.
+Then open `analysis.ipynb` with the `.venv` kernel. Section 2.1 downloads the dataset (~43 MB) and builds `data/olist.duckdb` on first run.
 
 ### Tests
 
 ```bash
 python -m pytest                 # all tests (live API tests skip without a key)
-python -m pytest -m "not live"   # offline unit tests only
+python -m pytest -m "not live"   # skip tests that call the Gemini API
+python -m pytest -m "not data"   # skip tests that need the built Olist database
 ```
 
 ## Roadmap
 
 - [x] 1. Setup: packages, API key, `ask_llm` wrapper
-- [ ] 2. Data layer: read-only database, schema catalog, SQL guardrails
+- [x] 2. Data layer: read-only database, schema catalog, SQL guardrails
 - [ ] 3. Contracts: Pydantic models for each agent handoff
 - [ ] 4. Query agent
 - [ ] 5. Analysis agent

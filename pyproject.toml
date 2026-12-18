@@ -26,4 +26,5 @@ packages = ["daio"]
 testpaths = ["tests"]
 markers = [
     "live: calls the real Gemini API (skipped when no GEMINI_API_KEY is set)",
+    "data: uses the real Olist database (skipped until build_database() has run)",
 ]

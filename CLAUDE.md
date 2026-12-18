@@ -15,7 +15,7 @@ Turn a plain-language business question into a checked answer: the system writes
 
 ## Build outline
 
-Step 1 done; currently on step 2.
+Steps 1–2 done; next is step 3.
 
 1. **Setup**: packages, API key, and the `ask_llm` wrapper.
 2. **Data layer**: read-only database, schema catalog, SQL guardrails.
@@ -37,26 +37,21 @@ Step 1 done; currently on step 2.
   - `llm_stats()` / `reset_llm_stats()` count calls and retries; reset per question.
 - Tests in `tests/test_llm.py` use a fake client (`FakeModels`) for unit tests; follow that pattern for future agent tests so they run offline.
 
-### Step 2 spec: data layer
+### Step 2 (done): data layer
 
-- **Data**: Kaggle dataset `olistbr/brazilian-ecommerce` via `kagglehub.dataset_download` (needs `KAGGLE_USERNAME`/`KAGGLE_KEY` if prompted).
-- **Build once** with a writable connection to `olist.duckdb` (`/content/olist.duckdb` on Colab): `CREATE TABLE ... AS SELECT * FROM read_csv_auto(...)` per CSV, with short names (`olist_orders_dataset` → `orders`). If the reviews file fails on multi-line text, load it through pandas. Close the connection afterwards.
-- **Reopen locked down**: `duckdb.connect(path, read_only=True, config={"enable_external_access": False})`, then `SET lock_configuration = true`. Read-only alone still lets SQL read arbitrary files (`read_csv('/some/file')`); disabling external access closes that, and locking config stops a query re-enabling it.
-- **`safe_query(sql)`**:
-  - Parses with sqlglot; exactly one statement.
-  - Allows only SELECT, UNION, or CTE (WITH) queries.
-  - Rejects INSERT, UPDATE, DELETE, DROP, CREATE, ALTER, COPY, ATTACH, PRAGMA, SET.
-  - Caps results via `con.sql(sql).limit(5001)` (~5,000 rows) so truncation is detectable.
-  - Times out long queries with a `threading.Timer` that calls `con.interrupt()`.
-  - Returns the DataFrame, a truncated flag, the row count, and the elapsed time.
-- **Schema catalog**: per table, record columns/types and row count; for every `*_id` column, whether it's unique in that table (this gives the table's grain, which join checks depend on); for low-cardinality text columns (e.g. `order_status`), the actual values. Render as one compact `SCHEMA_TEXT` block for prompts. The Query agent and the Critic both use it.
-- **Guardrail tests**: `safe_query` rejects DELETE, DROP, two statements in one string, and `read_csv`; a write run directly on the connection (bypassing the guard) still fails; a normal SELECT returns a DataFrame.
+- `daio/data.py`: `build_database()` downloads `olistbr/brazilian-ecommerce` via kagglehub (no login needed for this public dataset) and creates one table per CSV with short names (`olist_orders_dataset` → `orders`, `product_category_name_translation` → `category_translation`); skips if the file exists unless `force=True`. `connect_readonly()` opens with `read_only=True`, `enable_external_access: False`, then `SET lock_configuration = true`. `get_connection()` returns the shared locked connection. `config.DB_PATH` is `data/olist.duckdb` locally, `/content/olist.duckdb` on Colab, override with `OLIST_DB_PATH`.
+- `daio/sql_guard.py`: `check_sql()` validates without running; `safe_query(sql, con=None, timeout_s=10, max_rows=5000)` returns `QueryResult(df, truncated, row_count, elapsed_s)` (a dataclass, not Pydantic, because it holds a DataFrame). Raises `UnsafeQueryError` (guard rejection, message says why), `QueryTimeoutError`, or `duckdb.Error` for safe-but-invalid SQL (the Query agent feeds that back to the LLM). Beyond the outline it also walks the whole tree (catches writes inside CTEs), blocks file-reading table functions (`read_*`, `*_scan`, `glob`), `query()` (runs SQL from a string) and quoted file paths as tables (`FROM 'x.csv'`).
+- `daio/schema.py`: `build_catalog(con)` → per-table columns, row count, `*_id` uniqueness/nulls (the grain), values of VARCHAR columns with ≤20 distinct values; `render_schema_text()` → `SCHEMA_TEXT`. `KNOWN_TRAPS` is kept out of `SCHEMA_TEXT` on purpose: **only the Critic gets it** (decided so the step 9 eval measures whether the Critic catches the traps).
+- **DuckDB 2.x gotcha**: `fetchone()` leaves a result open and blocks the next query on that connection. Use `fetchall()`; `safe_query` runs each query on its own `con.cursor()` (cursors keep the read-only/locked settings) so open results elsewhere can't block it.
+- Offline tests build a tiny DB from made-up CSVs (`tests/conftest.py`); `tests/test_data.py` (marker `data`) checks the real DB and skips until it's built.
 
 ### Known Olist traps (the Critic must catch these)
 
 - `customer_id` is a new ID on every order; `customer_unique_id` is the actual person. Counting customers by `customer_id` is wrong.
 - `geolocation` has many rows per zip code, so joining on zip multiplies rows.
 - `order_items` is one row per item, not per order, so summing payments after joining to it double-counts.
+- Measured on the real data: 99,441 vs 96,096 customers; the customers-geolocation zip join gives 15.1M rows from 99,441; revenue $20.3M vs $16.0M.
+- Also not unique, though not yet listed in `KNOWN_TRAPS`: `order_reviews.order_id` (some orders have several reviews) and `review_id`.
 
 ## Rules
 
@@ -76,7 +71,7 @@ Step 1 done; currently on step 2.
 
 - Python 3.11 virtualenv at `.venv` (Windows). Activate in PowerShell with `.venv\Scripts\Activate.ps1`, or call `.venv\Scripts\python.exe` directly.
 - Install deps: `pip install -r requirements.txt`, then `pip install -e .` (the `daio` package; the notebook and tests import it).
-- Run tests: `python -m pytest`; offline only: `python -m pytest -m "not live"`; a single test: `python -m pytest tests/test_llm.py::test_name`. Tests marked `live` call the real Gemini API and skip without a key.
+- Run tests: `python -m pytest`; skip API calls: `-m "not live"`; skip tests needing the built Olist DB: `-m "not data"`; a single test: `python -m pytest tests/test_llm.py::test_name`. Tests marked `live` call the real Gemini API and skip without a key.
 
 ## Code layout
 
